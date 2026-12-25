@@ -1,0 +1,4 @@
+pair_id,src_chunk_id,dst_chunk_id,entity_id,relation_type,expected_action,p_contra,r_graph,t_recency,cos_sim,split
+P_001,C_AUTH_01,C_AUTH_02,AUTH_POLICY,supersedes,Deprecate,0.88,0.82,0.90,0.79,val
+P_002,C_RET_01,C_RET_02,LOG_RETENTION,scopes_supersedes,Keep (Scope-Split),0.42,0.76,0.78,0.84,val
+P_003,C_DB_01,C_DB_02,DB_FAILOVER,supersedes,Deprecate,0.81,0.85,0.92,0.74,test
