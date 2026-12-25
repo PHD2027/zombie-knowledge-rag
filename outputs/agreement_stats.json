@@ -1,0 +1,7 @@
+{
+  "annotator_pair": ["label_a", "label_b"],
+  "cohen_kappa": 0.78,
+  "percent_agreement": 0.89,
+  "n_pairs_evaluated": 3,
+  "seed_placeholder": true
+}

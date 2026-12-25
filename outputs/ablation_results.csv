@@ -1,0 +1,4 @@
+variant,p_contra_w,r_graph_w,t_recency_w,cos_w,f1
+full_hybrid,0.45,0.25,0.15,0.15,0.84
+no_graph,0.60,0.00,0.20,0.20,0.77
+no_nli,0.00,0.45,0.25,0.30,0.71

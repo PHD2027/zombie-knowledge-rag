@@ -1,0 +1,7 @@
+chunk_id,doc_id,entity_id,created_at,supersedes_chunk_id,scope,text
+C_AUTH_01,DOC_SEC_2023,AUTH_POLICY,2023-01-15,,global,"Access tokens expire after 24 hours and refresh tokens never rotate."
+C_AUTH_02,DOC_SEC_2025,AUTH_POLICY,2025-03-10,C_AUTH_01,global,"Access tokens expire after 15 minutes and refresh tokens use rotation with reuse detection."
+C_RET_01,DOC_LOG_2023,LOG_RETENTION,2023-05-01,,global,"Audit logs are retained for 30 days across all environments."
+C_RET_02,DOC_LOG_2025,LOG_RETENTION,2025-06-20,C_RET_01,eu-regulated,"Audit logs in EU-regulated tenants are retained for 180 days; standard tenants remain 30 days."
+C_DB_01,DOC_INFRA_2024,DB_FAILOVER,2024-02-11,,global,"Primary database failover uses manual DNS promotion with an estimated RTO of 15 minutes."
+C_DB_02,DOC_INFRA_2025,DB_FAILOVER,2025-09-01,C_DB_01,global,"Primary database failover is automated via Patroni consensus with an RTO under 60 seconds."

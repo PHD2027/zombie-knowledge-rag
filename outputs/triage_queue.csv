@@ -1,0 +1,4 @@
+pair_id,action,score_s,notes
+P001,Deprecate,0.82,Initial CI seed output
+P002,Keep (Scope-Split),0.68,Initial CI seed output
+P003,Needs Review,0.54,Initial CI seed output
