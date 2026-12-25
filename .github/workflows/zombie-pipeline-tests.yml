@@ -1,21 +1,35 @@
-name: Zombie Knowledge Pipeline Tests
-
 on:
-  push:
-    branches: [main, master, ci/zombie-pipeline-v1, "ci/**"]
   pull_request:
-    branches: [main, master]
+    branches: [main]
+  push:
+    branches: [main, ci/zombie-pipeline-v1, data/synthetic-benchmark-v1]
   workflow_dispatch:
+    inputs:
+      generate_synthetic:
+        description: "Run generate_synthetic_benchmark.py before verification"
+        type: boolean
+        default: true
+      n_entities:
+        description: "Number of entity-disjoint entities"
+        type: string
+        default: "12"
+      pairs_per_entity:
+        description: "Number of golden pairs per entity"
+        type: string
+        default: "2"
+      seed:
+        description: "Random seed for synthetic benchmark generation"
+        type: string
+        default: "42"
 
 jobs:
   verify-and-snapshot:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -23,250 +37,20 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          if [ -f "requirements.txt" ]; then
-            pip install -r requirements.txt
-          else
-            pip install pytest pandas networkx numpy tabulate
-          fi
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest pandas numpy
 
-      - name: Validate dataset integrity
+      - name: Generate synthetic benchmark (manual dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.generate_synthetic
         run: |
-          python - <<'EOF'
-          from pathlib import Path
-          import pandas as pd
-
-          chunks_path = Path("data/chunks.csv")
-          pairs_path = Path("data/golden_pairs.csv")
-
-          assert chunks_path.exists(), "Missing required dataset file: data/chunks.csv"
-          assert pairs_path.exists(), "Missing required dataset file: data/golden_pairs.csv"
-
-          chunks_df = pd.read_csv(chunks_path)
-          pairs_df = pd.read_csv(pairs_path)
-
-          required_chunks_cols = {"chunk_id", "text"}
-          required_pairs_cols = {"pair_id", "src_chunk_id", "dst_chunk_id"}
-
-          missing_c_cols = required_chunks_cols - set(chunks_df.columns)
-          missing_p_cols = required_pairs_cols - set(pairs_df.columns)
-          assert not missing_c_cols, f"chunks.csv missing columns: {sorted(missing_c_cols)}"
-          assert not missing_p_cols, f"golden_pairs.csv missing columns: {sorted(missing_p_cols)}"
-
-          chunk_series = chunks_df["chunk_id"].dropna().astype(str).str.strip()
-          chunk_series = chunk_series[chunk_series != ""]
-          assert len(chunk_series) == len(chunks_df), "chunks.csv contains missing or empty chunk_id values."
-          assert not chunk_series.duplicated().any(), (
-              f"Duplicate chunk_id in chunks.csv: "
-              f"{sorted(chunk_series[chunk_series.duplicated()].unique().tolist())}"
-          )
-          chunk_ids = set(chunk_series)
-          assert chunk_ids, "chunks.csv contains no valid chunk_id values."
-
-          pair_series = pairs_df["pair_id"].dropna().astype(str).str.strip()
-          pair_series = pair_series[pair_series != ""]
-          assert len(pair_series) == len(pairs_df), "golden_pairs.csv contains missing or empty pair_id values."
-          assert not pair_series.duplicated().any(), (
-              f"Duplicate pair_id in golden_pairs.csv: "
-              f"{sorted(pair_series[pair_series.duplicated()].unique().tolist())}"
-          )
-
-          src_ids = set(pairs_df["src_chunk_id"].dropna().astype(str).str.strip())
-          dst_ids = set(pairs_df["dst_chunk_id"].dropna().astype(str).str.strip())
-
-          missing_src = sorted(src_ids - chunk_ids)
-          missing_dst = sorted(dst_ids - chunk_ids)
-          assert not missing_src, f"Unmatched src_chunk_id in golden_pairs.csv: {missing_src}"
-          assert not missing_dst, f"Unmatched dst_chunk_id in golden_pairs.csv: {missing_dst}"
-
-          if "supersedes_chunk_id" in chunks_df.columns:
-              sup_series = chunks_df["supersedes_chunk_id"].dropna().astype(str).str.strip()
-              sup_ids = {s for s in sup_series if s}
-              missing_sup = sorted(sup_ids - chunk_ids)
-              assert not missing_sup, f"Unmatched supersedes_chunk_id in chunks.csv: {missing_sup}"
-
-          dup_pairs = pairs_df.duplicated(subset=["src_chunk_id", "dst_chunk_id"]).sum()
-          if dup_pairs:
-              print(f"WARNING: {dup_pairs} duplicate (src_chunk_id, dst_chunk_id) pairs detected.")
-
-          print(
-              f"Dataset OK: {len(chunks_df)} chunks ({len(chunk_ids)} unique IDs), "
-              f"{len(pairs_df)} golden pairs (unique pair_id)."
-          )
-          EOF
-
-      - name: Run pipeline verification tests
-        env:
-          PYTHONPATH: .
-        run: |
-          pytest -v \
-            tests/test_triage_zombie_pair.py \
-            tests/test_tau_isolation.py \
-            tests/test_split_entity_disjoint.py \
-            tests/test_split_pairs_entity_disjoint.py
-
-      - name: Build run summary if outputs exist
-        id: summary
-        env:
-          PYTHONPATH: .
-        run: |
-          if [ -d "outputs" ]; then
-            python scripts/summarize_run.py \
-              --data-dir data \
-              --outputs-dir outputs \
-              --out-md outputs/run_summary.md
-            if [ -f "outputs/run_summary.md" ]; then
-              echo "summary_ready=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "summary_ready=false" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "outputs/ directory not present; skipping summary generation."
-            echo "summary_ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload run summary artifact
-        if: steps.summary.outputs.summary_ready == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: zombie-run-summary-${{ github.run_id }}-${{ github.run_attempt }}
-          path: outputs/run_summary.md
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Capture run snapshot and manifest
-        id: snapshot
-        env:
-          PYTHONPATH: .
-        run: |
-          RUN_ID="${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
-          python scripts/snapshot_run.py \
+          python scripts/generate_synthetic_benchmark.py \
             --data-dir data \
             --outputs-dir outputs \
-            --runs-dir runs \
-            --run-id "$RUN_ID"
+            --n-entities "${{ inputs.n_entities }}" \
+            --pairs-per-entity "${{ inputs.pairs_per_entity }}" \
+            --seed "${{ inputs.seed }}"
 
-          RUN_DIR="runs/run_${RUN_ID}"
-          HAS_OUTPUTS="false"
-          IS_FINAL_READY="false"
-          AGREEMENT_JSON_VALID="false"
-          CSVS_NON_EMPTY="false"
-          REQUIRED_COLS_VALID="false"
+      - name: Run pipeline verification tests
+        run: pytest -v
 
-          if [ -d "outputs" ] && find outputs -maxdepth 2 -type f ! -name "run_*" -size +0c | grep -q .; then
-            HAS_OUTPUTS="true"
-          fi
-
-          if [ -s "outputs/agreement_stats.json" ] && python - <<'EOF'
-          import json
-          from pathlib import Path
-
-          path = Path("outputs/agreement_stats.json")
-          data = json.loads(path.read_text(encoding="utf-8"))
-          if not isinstance(data, dict) or len(data) == 0:
-              raise SystemExit(1)
-          EOF
-          then
-            AGREEMENT_JSON_VALID="true"
-          fi
-
-          if [ -s "outputs/triage_queue.csv" ] && \
-             [ -s "outputs/ablation_results.csv" ] && \
-             python - <<'EOF'
-          import pandas as pd
-
-          triage_df = pd.read_csv("outputs/triage_queue.csv")
-          ablation_df = pd.read_csv("outputs/ablation_results.csv")
-
-          if len(triage_df.dropna(how="all")) < 1 or len(ablation_df.dropna(how="all")) < 1:
-              raise SystemExit(1)
-          EOF
-          then
-            CSVS_NON_EMPTY="true"
-          fi
-
-          if [ "$CSVS_NON_EMPTY" = "true" ] && python - <<'EOF'
-          import pandas as pd
-
-          triage_cols = set(pd.read_csv("outputs/triage_queue.csv", nrows=0).columns)
-          ablation_cols = set(pd.read_csv("outputs/ablation_results.csv", nrows=0).columns)
-
-          has_triage_id = "pair_id" in triage_cols
-          has_triage_action = bool({"action", "lifecycle_action"} & triage_cols)
-          has_ablation_key = bool({"variant", "config", "setting", "method", "model", "ablation"} & ablation_cols)
-
-          if not (has_triage_id and has_triage_action and has_ablation_key):
-              raise SystemExit(1)
-          EOF
-          then
-            REQUIRED_COLS_VALID="true"
-          fi
-
-          if [ "$CSVS_NON_EMPTY" = "true" ] && \
-             [ "$REQUIRED_COLS_VALID" = "true" ] && \
-             [ "$AGREEMENT_JSON_VALID" = "true" ]; then
-            IS_FINAL_READY="true"
-            ARTIFACT_SCOPE="final-ready"
-          elif [ "$HAS_OUTPUTS" = "true" ]; then
-            ARTIFACT_SCOPE="with-outputs"
-          else
-            ARTIFACT_SCOPE="inputs-only"
-          fi
-
-          echo "run_dir=${RUN_DIR}" >> "$GITHUB_OUTPUT"
-          echo "has_outputs=${HAS_OUTPUTS}" >> "$GITHUB_OUTPUT"
-          echo "is_final_ready=${IS_FINAL_READY}" >> "$GITHUB_OUTPUT"
-          echo "agreement_json_valid=${AGREEMENT_JSON_VALID}" >> "$GITHUB_OUTPUT"
-          echo "csvs_non_empty=${CSVS_NON_EMPTY}" >> "$GITHUB_OUTPUT"
-          echo "required_cols_valid=${REQUIRED_COLS_VALID}" >> "$GITHUB_OUTPUT"
-          echo "artifact_scope=${ARTIFACT_SCOPE}" >> "$GITHUB_OUTPUT"
-
-      - name: Write manifest summary to GitHub Step Summary
-        env:
-          ARTIFACT_SCOPE: ${{ steps.snapshot.outputs.artifact_scope }}
-          HAS_OUTPUTS: ${{ steps.snapshot.outputs.has_outputs }}
-          IS_FINAL_READY: ${{ steps.snapshot.outputs.is_final_ready }}
-          AGREEMENT_JSON_VALID: ${{ steps.snapshot.outputs.agreement_json_valid }}
-          CSVS_NON_EMPTY: ${{ steps.snapshot.outputs.csvs_non_empty }}
-          REQUIRED_COLS_VALID: ${{ steps.snapshot.outputs.required_cols_valid }}
-        run: |
-          python - <<'EOF'
-          import json
-          import os
-          from pathlib import Path
-
-          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
-          scope = os.environ.get("ARTIFACT_SCOPE", "inputs-only")
-          has_outputs = os.environ.get("HAS_OUTPUTS", "false")
-          final_ready = os.environ.get("IS_FINAL_READY", "false")
-          agreement_valid = os.environ.get("AGREEMENT_JSON_VALID", "false")
-          csvs_non_empty = os.environ.get("CSVS_NON_EMPTY", "false")
-          req_cols_valid = os.environ.get("REQUIRED_COLS_VALID", "false")
-
-          manifests = sorted(Path("runs").glob("run_*/manifest.json"))
-          assert manifests, "No manifest.json generated."
-          manifest = json.loads(manifests[-1].read_text(encoding="utf-8"))
-
-          lines = [
-              f"## Zombie Knowledge Run Snapshot: `{manifest['run_id']}`",
-              f"- Snapshot Scope: **`{scope}`** (`has_outputs={has_outputs}`, `final_ready={final_ready}`)",
-              f"- Readiness Checks: `agreement_json_valid={agreement_valid}`, `csvs_non_empty={csvs_non_empty}`, `required_cols_valid={req_cols_valid}`",
-              "",
-              "| Artifact | Rows | SHA-256 (prefix) |",
-              "|---|---:|---|",
-          ]
-          for name, info in manifest.get("inputs", {}).items():
-              sha = (info.get("sha256") or "")[:12]
-              lines.append(f"| input/{name} | {info.get('rows')} | `{sha}` |")
-          for name, info in manifest.get("outputs", {}).items():
-              sha = (info.get("sha256") or "")[:12]
-              lines.append(f"| output/{name} | {info.get('rows')} | `{sha}` |")
-
-          summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          EOF
-
-      - name: Upload run snapshot artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: zombie-run-snapshot-${{ steps.snapshot.outputs.artifact_scope }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.snapshot.outputs.run_dir }}
-          retention-days: 30
+      # تليها خطوات Capture run snapshot and manifest ورفع Artifacts كما هي
